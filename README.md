@@ -67,7 +67,7 @@ Every route but `/health` needs `Authorization: Bearer <the token the Deck regis
 | route | answer |
 |-------|--------|
 | `GET /window` | `{"app", "title", "width", "height"}`: the focused app's process name (such as `Wow.exe`), its window title, and gamescope's output size |
-| `GET /capture?x=&y=&w=&h=&scale=&kind=jpeg\|ppm` | that region of the screen; 503 with no frame |
+| `GET /capture?x=&y=&w=&h=&scale=&kind=jpeg\|png` | that region of the screen (png is exact pixels; `ppm` is still accepted); 503 with no frame |
 | `POST /type {"text", "approved": true}` | off by default: 404 until the `allow_typing` setting is on; then types Enter, the line, Enter (printable ASCII, at most 255); 400, or 409 while still typing |
 | `POST /note {"text"}` | a note into WoWFriend; 404 without the add-on, 503 without its note slots. Text starting with `rook-chat:` is a chat reply: the add-on's chat API sends it in game (`{"ok": true, "chat": true}`) |
 

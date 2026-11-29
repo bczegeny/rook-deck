@@ -17,19 +17,23 @@ buffers (main.py `_snapshot_once`), and every consumer makes gamescope paint an 
 short wait, never a bare kill mid-frame: Steamcord saw gamescope 3.16 crash when a client vanished while it painted.
 
 JPEG comes from libturbojpeg through ctypes (Arch's libjpeg-turbo, which SteamOS ships, includes it), else from a
-one-off gst-launch with jpegenc. PPM is written here.
+one-off gst-launch with jpegenc. PPM and PNG are written here: Rook asks for png when it needs exact pixels
+(topmass/rook 4d51692, kind=jpeg|png).
 """
 
 from __future__ import annotations
 
 import asyncio
+import binascii
 import ctypes
 import ctypes.util
 import os
 import re
 import shlex
 import signal
+import struct
 import time
+import zlib
 from dataclasses import dataclass
 
 from . import env as envmod
@@ -80,6 +84,18 @@ def crop_scale(frame: Frame, x: int, y: int, w: int, h: int, scale: float) -> tu
 
 def ppm(width: int, height: int, rgb: bytes) -> bytes:
     return b"P6\n%d %d\n255\n" % (width, height) + rgb
+
+
+def png(width: int, height: int, rgb: bytes) -> bytes:
+    """Exact pixels as an 8-bit RGB PNG: no encoder library on the Deck, so the format is written by hand.
+    One IDAT holds every row, each prefixed by filter byte 0 (none), compressed at zlib level 6; every chunk
+    carries its CRC."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", binascii.crc32(kind + data) & 0xFFFFFFFF)
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)  # 8-bit, colour type 2 (RGB), filter 0, no interlace.
+    stride = width * 3
+    rows = b"".join(b"\x00" + rgb[r * stride:(r + 1) * stride] for r in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
 
 
 class TurboJpeg:
@@ -359,6 +375,8 @@ class Capture:
         width, height, rgb = await asyncio.to_thread(crop_scale, frame, x, y, w, h, scale)
         if kind == "ppm":
             return "image/x-portable-pixmap", ppm(width, height, rgb)
+        if kind == "png":
+            return "image/png", png(width, height, rgb)
         return "image/jpeg", await self.encoder.jpeg(width, height, rgb)
 
     def size(self) -> tuple[int, int] | None:

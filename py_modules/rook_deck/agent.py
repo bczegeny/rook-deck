@@ -104,8 +104,8 @@ class SurfaceApi:
             if not 0 < scale <= 1:
                 raise ValueError("scale must be above 0 and at most 1")
             kind = (request.arg("kind", "jpeg") or "jpeg").lower()
-            if kind not in ("ppm", "jpeg"):
-                raise ValueError("kind is ppm or jpeg")
+            if kind not in ("jpeg", "png", "ppm"):
+                raise ValueError("kind is jpeg, png, or ppm")
         except ValueError as exc:
             return json_reply(400, {"ok": False, "error": str(exc)})
         try:

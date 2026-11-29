@@ -44,6 +44,10 @@ class WarmPipeline(unittest.IsolatedAsyncioTestCase):
             kind, jpeg = await cap.region(0, 0, 320, 200, 1, "jpeg")
             self.assertEqual(kind, "image/jpeg")
             self.assertTrue(jpeg.startswith(b"\xff\xd8"))
+            kind, image = await cap.region(0, 0, 320, 24, 1, "png")
+            self.assertEqual(kind, "image/png")
+            self.assertTrue(image.startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertEqual(support.decode_png(image)[2][:3 * 3], bytes((0x33, 0x66, 0xCC)) * 3)
             capture.IDLE_SECONDS, old = 0.1, capture.IDLE_SECONDS
             try:
                 grabber.last_request = 0
@@ -59,6 +63,17 @@ class WarmPipeline(unittest.IsolatedAsyncioTestCase):
             capture.crop_scale(frame, 10, 10, 2, 2, 1)
         width, height, rgb = capture.crop_scale(frame, 2, 2, 10, 10, 1)  # Clipped to the picture.
         self.assertEqual((width, height, len(rgb)), (2, 2, 12))
+
+
+class PngWriter(unittest.TestCase):
+    """capture.png is written by hand: prove it with a tiny stdlib decoder, so no encoder is needed on the Deck."""
+
+    def test_round_trips_exact_rgb(self):
+        width, height = 5, 3
+        rgb = bytes((x * 17 + y * 7) % 256 for y in range(height) for x in range(width) for _ in range(3))
+        data = capture.png(width, height, rgb)
+        self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(support.decode_png(data), (width, height, rgb))
 
 
 class Addresses(unittest.TestCase):

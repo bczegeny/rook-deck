@@ -136,6 +136,15 @@ class AgentApi(unittest.IsolatedAsyncioTestCase):
         expected = b"".join(bytes((x, y, 7)) for y in (5, 6) for x in (3, 4, 5, 6))
         self.assertEqual(pixels, expected)
 
+    async def test_capture_png_is_the_exact_region(self):
+        """kind=png is Rook's exact-pixel ask (topmass/rook 4d51692): the same region, a real PNG, exact pixels."""
+        answer = await self.call("GET", "/capture?x=3&y=5&w=4&h=2&scale=1&kind=png")
+        self.assertEqual(answer.status, 200)
+        self.assertEqual(answer.header("content-type"), "image/png")
+        self.assertTrue(answer.body.startswith(b"\x89PNG\r\n\x1a\n"))
+        expected = b"".join(bytes((x, y, 7)) for y in (5, 6) for x in (3, 4, 5, 6))
+        self.assertEqual(support.decode_png(answer.body), (4, 2, expected))
+
     async def test_capture_scale_and_jpeg(self):
         answer = await self.call("GET", "/capture?x=0&y=0&w=64&h=40&scale=0.5&kind=ppm")
         self.assertTrue(answer.body.startswith(b"P6\n32 20\n255\n"))
@@ -145,7 +154,7 @@ class AgentApi(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(answer.body.startswith(b"\xff\xd8") and answer.body.endswith(b"\xff\xd9"))
 
     async def test_capture_refusals(self):
-        for query in ("x=0&y=0&w=0&h=4", "x=a&y=0&w=1&h=1", "x=0&y=0&w=1&h=1&scale=2", "x=0&y=0&w=1&h=1&kind=png"):
+        for query in ("x=0&y=0&w=0&h=4", "x=a&y=0&w=1&h=1", "x=0&y=0&w=1&h=1&scale=2", "x=0&y=0&w=1&h=1&kind=gif"):
             self.assertEqual((await self.call("GET", f"/capture?{query}")).status, 400, query)
         self.grabber.frame = None
         self.assertEqual((await self.call("GET", "/capture?x=0&y=0&w=4&h=4")).status, 503)

@@ -8,9 +8,12 @@ Nothing here plays a sound, opens a microphone or touches a real controller, and
 """
 
 import asyncio
+import binascii
 import importlib.util
 import logging
 import os
+import struct
+import zlib
 import shutil
 import subprocess
 import sys
@@ -42,6 +45,32 @@ def load_standin():
 
 def has(program: str) -> bool:
     return shutil.which(program) is not None
+
+
+def decode_png(data: bytes) -> tuple[int, int, bytes]:
+    """The inverse of capture.png, for tests: parse the chunks, check each CRC, zlib.decompress the IDAT and
+    strip every row's filter byte, which must be 0. Returns (width, height, rgb)."""
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    width = height = 0
+    rows = b""
+    pos = 8
+    while pos < len(data):
+        length, = struct.unpack(">I", data[pos:pos + 4])
+        kind, payload = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + length]
+        crc, = struct.unpack(">I", data[pos + 8 + length:pos + 12 + length])
+        assert binascii.crc32(kind + payload) & 0xFFFFFFFF == crc, f"bad CRC in {kind!r}"
+        pos += 12 + length
+        if kind == b"IHDR":
+            width, height, depth, colour, comp, filt, inter = struct.unpack(">IIBBBBB", payload)
+            assert (depth, colour, comp, filt, inter) == (8, 2, 0, 0, 0)
+        elif kind == b"IDAT":
+            rows = zlib.decompress(rows + payload)
+        elif kind == b"IEND":
+            assert payload == b""
+    stride = width * 3
+    assert len(rows) == height * (stride + 1)
+    assert rows[::stride + 1] == b"\x00" * height, "every row's filter byte must be 0"
+    return width, height, b"".join(rows[r * (stride + 1) + 1:(r + 1) * (stride + 1)] for r in range(height))
 
 
 def make_ogg(seconds: float = 1.0) -> bytes:
