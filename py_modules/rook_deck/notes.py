@@ -10,6 +10,7 @@ there is none, _classic_era_, _retail_ or _classic_. A folder that holds WoWFrie
 from __future__ import annotations
 
 import glob
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,11 +94,17 @@ def _give_back(addons: Path, n: int) -> None:
             pass
 
 
-def send(text: object, addons: Path | None) -> int:
-    """Write one note. Returns its number. Raises NoteError: 400 for the text, 404 with no WoWFriend, 503 with no
-    note slots (they appear once the add-on zip is installed and WoW has restarted fully)."""
+CHAT_PREFIX = "rook-chat:"  # A chat reply: the rest is a JSON object the add-on's chat API sends in game.
+
+
+def send(text: object, addons: Path | None) -> tuple[int, bool]:
+    """Write one note, or one chat reply when the text starts with rook-chat:. Returns (its number, chat). Raises
+    NoteError: 400 for the text, 404 with no WoWFriend, 503 with no note slots (they appear once the add-on zip is
+    installed and WoW has restarted fully)."""
     if not isinstance(text, str):
         raise NoteError(400, "Send the note as text.")
+    if text.startswith(CHAT_PREFIX):
+        return _send_chat(text[len(CHAT_PREFIX):], addons)
     if addons is None or not has_wowfriend(addons):
         raise NoteError(404, "WoWFriend is not installed on this Deck, or its AddOns folder is not set.")
     if not has_slots(addons):
@@ -108,4 +115,29 @@ def send(text: object, addons: Path | None) -> int:
     except ValueError as error:
         raise NoteError(400, str(error)) from None
     _give_back(addons, n)
-    return n
+    return n, False
+
+
+def _send_chat(payload: str, addons: Path | None) -> tuple[int, bool]:
+    """A chat reply, the note's text saying who it goes to and its chat field carrying the reply: the add-on's
+    chat API sends it in the player's name, so the Deck never types a line into the game."""
+    try:
+        spec = json.loads(payload)
+    except ValueError:
+        raise NoteError(400, "The chat note is not JSON.") from None
+    if (not isinstance(spec, dict) or spec.get("kind") not in ("whisper", "party")
+            or not (spec.get("to") is None or isinstance(spec.get("to"), str))
+            or not isinstance(spec.get("text"), str)):
+        raise NoteError(400, 'A chat note is {"kind": "whisper" or "party", "to": the name or null, '
+                             '"text": the reply}.')
+    if addons is None or not has_wowfriend(addons):
+        raise NoteError(404, "WoWFriend is not installed on this Deck, or its AddOns folder is not set.")
+    if not has_slots(addons):
+        raise NoteError(503, "WoWFriend's 50 note slots are missing on the Deck. Install the add-on zip with its "
+                             "slot folders, then restart WoW fully.")
+    try:
+        n = channel.send_chat(spec["kind"], spec["to"], spec["text"], addons)
+    except ValueError as error:
+        raise NoteError(400, str(error)) from None
+    _give_back(addons, n)
+    return n, True

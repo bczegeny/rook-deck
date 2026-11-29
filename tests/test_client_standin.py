@@ -235,7 +235,7 @@ class ClientAgainstStandin(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.client.paired)
 
 
-OFFER = {"port": 47330, "token": "s" * 43, "abilities": ["window", "capture", "type", "note"]}
+OFFER = {"port": 47330, "token": "s" * 43, "abilities": ["window", "capture", "note"]}
 
 
 class SurfaceRegistration(unittest.IsolatedAsyncioTestCase):
@@ -279,9 +279,9 @@ class SurfaceRegistration(unittest.IsolatedAsyncioTestCase):
         sent = self.fake.surfaces[0]
         self.assertEqual(set(sent), {"id", "kind", "port", "token", "abilities"})
         self.assertEqual((sent["kind"], sent["port"], sent["token"], sent["abilities"]),
-                         ("surface", 47330, "s" * 43, ["window", "capture", "type", "note"]))
+                         ("surface", 47330, "s" * 43, ["window", "capture", "note"]))
         self.assertEqual(self.client.surface, {"registered": True, "supported": True, "port": 47330, "error": None,
-                                               "abilities": ["window", "capture", "type", "note"]})
+                                               "abilities": ["window", "capture", "note"]})
         self.assertTrue(any(e.get("surface", {}).get("registered") for e in self.events.of("surface")))
         # The surface is no request: nothing else reached the command record.
         self.assertEqual(self.fake.command_ids, [])

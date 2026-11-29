@@ -1,9 +1,11 @@
 """Rook's channel into the running game, vendored from Rook's wow/channel.py so the Deck writes its notes itself.
 
 This is Rook's writer with only its command line, its self-check and its ROOK_WOW_ADDONS default taken out: the
-plugin always passes the AddOns folder. The slots, the 300-character LIMIT, the numbering, the lock on the bell folder
-and the whole-file writes are Rook's, unchanged; keep them in step with wow/channel.py and Channel.lua. The text that
-follows is Rook's own module note.
+plugin always passes the AddOns folder. The slots, the 300-character LIMIT, the numbering, the lock on the bell
+folder, the whole-file writes and send_chat are Rook's, unchanged; keep them in step with wow/channel.py and
+Channel.lua. send_chat writes a note whose chat field the WoWFriend add-on's chat API sends as a whisper or party
+reply, in the player's name, so the Deck never types a line into the game. The text that follows is Rook's own
+module note.
 
 Rook's channel into the running game: short notes that WoW Friend shows on screen, with no reload.
 
@@ -52,6 +54,7 @@ TOC = (f"## Interface: {INTERFACE}\n## Title: WoWFriend note slot\n"
        "## LoadOnDemand: 1\n## Group: WoWFriend\n\nInbox.lua\n")
 BLANK = "-- Rook writes its notes into this file. WoWFriend reads it as data.\n"
 NUMBER = re.compile(rb"^WoWFriendChannel_Inbox = \{n=(\d+),")
+NAME = re.compile(r"^[\w-]+$")  # A player name: letters, accented letters, digits and '-', no spaces.
 
 
 def slot_dir(addons, k):
@@ -106,20 +109,10 @@ def install(addons):
     return made
 
 
-def send(text, addons, now=None):
-    """Write note n into its slot and ring its bell. Returns n. Raises ValueError with a reason to give Rook."""
-    text = " ".join(str(text).split())
-    if not text:
-        raise ValueError("The note is empty.")
-    if len(text) > LIMIT:
-        raise ValueError(f"The note has {len(text)} characters. The most is {LIMIT}.")
-    bells = addons / "WoWFriend/Bells"
-    if not all(bell(addons, k).is_file() and (slot_dir(addons, k) / "Inbox.lua").is_file()
-               for k in range(1, SLOTS + 1)):
-        raise ValueError("The game's note slots are not installed. Run wow/channel.py install, "
-                         "then restart WoW fully.")
+def _write(body, addons, now):
+    """Write `body` as the next note into its slot and ring its bell. Returns n."""
     # One send at a time: a lock on the bell folder, so two sends never take the same number.
-    folder = os.open(bells, os.O_RDONLY | os.O_DIRECTORY)
+    folder = os.open(addons / "WoWFriend/Bells", os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(folder, fcntl.LOCK_EX)
         last = 0
@@ -129,12 +122,61 @@ def send(text, addons, now=None):
             last = max(last, int(found[1]) if found else 0)
         n = last + 1
         k, after = (n - 1) % SLOTS + 1, n % SLOTS + 1
-        stamp = int(time.time() if now is None else now)
+        stamp = int(now if now is not None else time.time())
         # Blank the next bell first: the add-on waits on it next, and it may still be full from 50 notes ago.
         write_whole(bell(addons, after), b"")
         write_whole(slot_dir(addons, k) / "Inbox.lua",
-                    f"WoWFriendChannel_Inbox = {{n={n},t={stamp},text={lua_string(text)}}}\n".encode())
+                    f"WoWFriendChannel_Inbox = {{n={n},t={stamp},{body}}}\n".encode())
         write_whole(bell(addons, k), silence())
         return n
     finally:
         os.close(folder)
+
+
+def send(text, addons, now=None):
+    """Write note n into its slot and ring its bell. Returns n. Raises ValueError with a reason to give Rook."""
+    text = " ".join(str(text).split())
+    if not text:
+        raise ValueError("The note is empty.")
+    if len(text) > LIMIT:
+        raise ValueError(f"The note has {len(text)} characters. The most is {LIMIT}.")
+    if not (addons / "WoWFriend/Bells").is_dir() or not all(
+            bell(addons, k).is_file() and (slot_dir(addons, k) / "Inbox.lua").is_file()
+            for k in range(1, SLOTS + 1)):
+        raise ValueError("The game's note slots are not installed. Run wow/channel.py install, "
+                         "then restart WoW fully.")
+    return _write(f"text={lua_string(text)}", addons, now)
+
+
+def send_chat(kind, target, text, addons, now=None):
+    """Write an approved chat reply as note n: the note's text says who it goes to, and its chat field
+    carries the reply. The add-on sends it through the game's chat API. Raises ValueError with a reason
+    to give Rook."""
+    if kind not in ("whisper", "party"):
+        raise ValueError(f"The kind must be 'whisper' or 'party', not {kind!r}.")
+    if kind == "whisper":
+        if not isinstance(target, str) or "_" in target or not NAME.fullmatch(target):
+            raise ValueError("A whisper's name is letters, digits and '-', with no spaces or underscores.")
+        if not 2 <= len(target.encode()) <= 48:
+            raise ValueError("A whisper's name is 2 to 48 bytes.")
+    elif target is not None:
+        raise ValueError("A party reply has no name.")
+    text = str(text)
+    if not text:
+        raise ValueError("The reply is empty.")
+    if len(text.encode()) > 255:  # The game counts bytes: an accented letter takes two.
+        raise ValueError(f"The reply is {len(text.encode())} bytes. The game takes 255 at most.")
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        raise ValueError("The reply is one line, with no control characters.")
+    if "|" in text:
+        raise ValueError("The reply may not contain a '|', because the game reads it as a colour or link code.")
+    if not (addons / "WoWFriend/Bells").is_dir() or not all(
+            bell(addons, k).is_file() and (slot_dir(addons, k) / "Inbox.lua").is_file()
+            for k in range(1, SLOTS + 1)):
+        raise ValueError("The game's note slots are not installed. Run wow/channel.py install, "
+                         "then restart WoW fully.")
+    shown = f"Sending to {target}: {text}" if kind == "whisper" else f"Sending to party: {text}"
+    to = f"to={lua_string(target)}" if kind == "whisper" else "to=nil"
+    chat = (f"chat={{kind={lua_string('WHISPER' if kind == 'whisper' else 'PARTY')},"
+            f"{to},text={lua_string(text)}}}")
+    return _write(f"text={lua_string(shown)},{chat}", addons, now)

@@ -72,7 +72,7 @@ class AgentApi(unittest.IsolatedAsyncioTestCase):
             return await asyncio.to_thread(notes.send, text, self.addons_dir)
 
         deck = agent.SurfaceApi(lambda: TOKEN, window=window, capture=self.capture.region, typist=self.typist,
-                               note=note, log=support.log)
+                               typing_allowed=True, note=note, log=support.log)
         self.server = await agent.serve_surface(deck, "127.0.0.1", 0)
         self.base = httpc.parse_base(f"http://127.0.0.1:{self.server.port}")
 
@@ -150,6 +150,19 @@ class AgentApi(unittest.IsolatedAsyncioTestCase):
         self.grabber.frame = None
         self.assertEqual((await self.call("GET", "/capture?x=0&y=0&w=4&h=4")).status, 503)
 
+    async def test_type_is_off_by_default(self):
+        """The surface's default has no typing: the add-on's chat API sends replies, so /type is a dead route."""
+        deck = agent.SurfaceApi(lambda: TOKEN, window=None, capture=None, log=support.log)
+        server = await agent.serve_surface(deck, "127.0.0.1", 0)
+        try:
+            base = httpc.parse_base(f"http://127.0.0.1:{server.port}")
+            answer = await httpc.request(base, "POST", "/type", body=b'{"text": "hi", "approved": true}',
+                                         headers={"Authorization": f"Bearer {TOKEN}"})
+        finally:
+            await server.close()
+        self.assertEqual(answer.status, 404)
+        self.assertEqual(answer.json()["ok"], False)
+
     async def test_type(self):
         self.assertEqual((await self.call("POST", "/type", {"text": "hi"})).status, 400)
         self.assertEqual((await self.call("POST", "/type", {"text": "hi", "approved": "yes"})).status, 400)
@@ -181,6 +194,34 @@ class AgentApi(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call("POST", "/note", {"text": "   "})).status, 400)
         self.assertEqual((await self.call("POST", "/note", {"nope": 1})).status, 400)
         self.assertEqual((await self.call("POST", "/note", {"text": "second"})).json()["n"], 2)
+
+    async def test_note_chat(self):
+        """A rook-chat: note is a chat reply: the add-on's chat API sends it, so the slot's Inbox carries the
+        chat table and the answer says chat, not n."""
+        (self.addons_dir / "WoWFriend").mkdir()
+        (self.addons_dir / "WoWFriend/WoWFriend.toc").write_text("## Interface: 16001\n")
+        channel.install(self.addons_dir)
+        sent = await self.call("POST", "/note",
+                               {"text": 'rook-chat:{"kind": "whisper", "to": "Thrall", "text": "on my way"}'})
+        self.assertEqual(sent.status, 200, sent.body)
+        self.assertEqual(sent.json(), {"ok": True, "chat": True})
+        inbox = (self.addons_dir / "WoWFriend_R01/Inbox.lua").read_text()
+        self.assertIn('chat={kind="WHISPER",to="Thrall",text="on my way"}', inbox)
+        self.assertIn('text="Sending to Thrall: on my way"', inbox)
+        party = await self.call("POST", "/note",
+                                {"text": 'rook-chat:{"kind": "party", "to": null, "text": "pull at 3"}'})
+        self.assertEqual(party.status, 200, party.body)
+        inbox = (self.addons_dir / "WoWFriend_R02/Inbox.lua").read_text()
+        self.assertIn('chat={kind="PARTY",to=nil,text="pull at 3"}', inbox)
+        self.assertIn('text="Sending to party: pull at 3"', inbox)
+        for bad in ('rook-chat:{not json',
+                    'rook-chat:{"kind": "say", "to": null, "text": "hi"}',
+                    'rook-chat:{"kind": "whisper", "to": null, "text": "hi"}',
+                    'rook-chat:{"kind": "party", "to": "Thrall", "text": "hi"}',
+                    'rook-chat:{"kind": "whisper", "to": "Thrall", "text": "a|b"}',
+                    'rook-chat:{"kind": "whisper", "to": "Thrall", "text": "' + "x" * 256 + '"}',
+                    'rook-chat:{"kind": "whisper", "to": "' + "A" * 49 + '", "text": "hi"}'):
+            self.assertEqual((await self.call("POST", "/note", {"text": bad})).status, 400, bad)
 
 
 class Notes(unittest.TestCase):

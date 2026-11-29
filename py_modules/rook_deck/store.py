@@ -44,6 +44,7 @@ class Store:
         "addons_dir": None,  # The WoW AddOns folder on the Deck, found on first use or set by the user.
         "overlay_position": None,  # Where the overlay sits: top-right, top-left, middle-left, middle-right, bottom-center.
         "typed_aloud": False,  # Whether typed requests are answered aloud on the Deck too, as the phone's toggle.
+        "allow_typing": False,  # The surface's /type route: off, because the add-on's chat API sends replies.
     }
 
     def __init__(self, folder: str | os.PathLike):

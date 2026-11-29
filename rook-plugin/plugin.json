@@ -1,6 +1,6 @@
 {
   "name": "Steam Deck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Chat replies typed into World of Warcraft on a paired Steam Deck, through the Deck's surface, only after the player says yes.",
   "activation": "opt-in",
   "skills": ["skills"]

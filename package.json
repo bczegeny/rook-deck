@@ -1,6 +1,6 @@
 {
   "name": "rook-deck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Rook on the Steam Deck: push-to-talk, spoken answers and Rook's presence over the game, as a thin client for Rook on the PC.",
   "type": "module",
   "scripts": {

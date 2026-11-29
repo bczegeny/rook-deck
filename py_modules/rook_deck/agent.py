@@ -2,8 +2,9 @@
 
 The surface API (0.0.0.0:47330) is the Deck's surface in Rook's thin-client protocol (Rook's docs/thin-clients.md,
 "Offering a surface"): the client registers it with Rook, and Rook calls it while a turn from the Deck runs, to read
-the focused window (GET /window), a picture of a region of it (GET /capture), type an approved chat reply into it
-(POST /type) and hand WoWFriend a note (POST /note). Every route but /health needs the token the client registered, as
+the focused window (GET /window), a picture of a region of it (GET /capture), type an approved line into it
+(POST /type, off by default), and hand WoWFriend a note or an approved chat reply (POST /note) the add-on's chat
+API sends in the player's name. Every route but /health needs the token the client registered, as
 "Authorization: Bearer <token>". A wrong or missing token gets a plain 401 that never says which part failed, and the
 token is compared in constant time. Anything that can call /type can speak in the player's name.
 
@@ -26,7 +27,9 @@ from .notes import NoteError
 from .uinput import check_text
 
 SURFACE_PORT = 47330
-ABILITIES = ("window", "capture", "type", "note")  # What the client registers: each route below, by its name.
+# "type" is offered only when the allow_typing setting is on: the add-on's chat API sends replies, and typing into
+# games is discouraged.
+ABILITIES = ("window", "capture", "note")  # What the client registers: each route below, by its name.
 OVERLAY_PORT = 47331
 WINDOW_SECONDS = 0.8  # /window answers inside Rook's grab budget even when the X display hangs.
 CAPTURE_SECONDS = 0.95  # The contract's one second, less the network.
@@ -48,11 +51,13 @@ class SurfaceApi:
 
     def __init__(self, token: Callable[[], str], *, window: Callable[[], Awaitable[dict]],
                  capture: Callable[..., Awaitable[tuple[str, bytes] | None]],
-                 typist=None, note: Callable[[str], Awaitable[int]] | None = None, log=None):
+                 typist=None, typing_allowed: bool = False,
+                 note: Callable[[str], Awaitable[tuple[int, bool]]] | None = None, log=None):
         self.token = token
         self.window = window
         self.capture = capture
         self.typist = typist
+        self.typing_allowed = typing_allowed  # /type: off by default, the add-on's chat API sends replies.
         self.note = note
         self.log = log
 
@@ -115,6 +120,9 @@ class SurfaceApi:
         return Reply(200, data, content_type)
 
     async def post_type(self, request: Request) -> Reply:
+        if not self.typing_allowed:
+            return json_reply(404, {"ok": False, "error": "The Deck does not type into the game; the add-on's "
+                                                          "chat API sends replies."})
         data = request.json()
         if not isinstance(data, dict) or data.get("approved") is not True:
             return json_reply(400, {"ok": False, "error": "Typing needs the player's approval: approved true."})
@@ -139,10 +147,10 @@ class SurfaceApi:
         if self.note is None:
             return json_reply(503, {"ok": False, "error": "Notes are not available on this Deck."})
         try:
-            n = await self.note(data["text"])
+            n, chat = await self.note(data["text"])
         except NoteError as exc:
             return json_reply(exc.status, {"ok": False, "error": exc.message})
-        return json_reply(200, {"ok": True, "n": n})
+        return json_reply(200, {"ok": True, "chat": True} if chat else {"ok": True, "n": n})
 
 
 class OverlayFeed:

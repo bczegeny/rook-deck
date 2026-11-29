@@ -81,7 +81,8 @@ class App:
         loop = asyncio.get_running_loop()
         overlay_server = agent.OverlayServer(self.feed, self.plugin_dir / "overlay" / "page", self.log)
         surface = agent.SurfaceApi(lambda: self.token, window=self.window, capture=self.capture.region,
-                                   typist=self.typist, note=self.note, log=self.log)
+                                   typist=self.typist, typing_allowed=self.store.get("allow_typing"),
+                                   note=self.note, log=self.log)
         for name, start in (("overlay feed", lambda: agent.serve_overlay(overlay_server, port=self.overlay_port,
                                                                           log=self.log)),
                             ("surface API", lambda: agent.serve_surface(surface, self.surface_host, self.surface_port,
@@ -215,7 +216,15 @@ class App:
         surface API is not listening, so Rook is never sent to a port where nothing answers."""
         if self.surface_server is None:
             return None
-        return {"port": self.surface_server.port, "token": self.token, "abilities": list(agent.ABILITIES)}
+        return {"port": self.surface_server.port, "token": self.token, "abilities": self.abilities()}
+
+    def abilities(self) -> list[str]:
+        """The surface routes this Deck offers. The add-on's chat API sends replies, and typing into games is
+        discouraged, so 'type' comes only with the allow_typing setting on."""
+        abilities = list(agent.ABILITIES)
+        if self.store.get("allow_typing"):
+            abilities.append("type")
+        return abilities
 
     async def read_focus(self) -> x11.Focus:
         """gamescope's focus from its X display. As root, a refusal is tried once more from a child that runs as
@@ -264,7 +273,7 @@ class App:
                 self.store.set(addons_dir=str(self._addons))
         return self._addons
 
-    async def note(self, text: str) -> int:
+    async def note(self, text: str) -> tuple[int, bool]:
         addons = await asyncio.to_thread(self.addons_dir)
         return await asyncio.to_thread(notes.send, text, addons)
 
@@ -282,7 +291,7 @@ class App:
             "card": client.card, "draft": client.current_draft(), "error": client.error,
             "overlay": self.overlay_status(), "overlay_position": self.overlay_anchor(), "version": VERSION,
             "surface": {**client.surface, "listening": self.surface_server is not None,
-                        "offered": list(agent.ABILITIES) if self.surface_server is not None else []},
+                        "offered": self.abilities() if self.surface_server is not None else []},
             "wow": addons, "capture": {"running": self.grabber.running, "error": self.grabber.error},
         }
 

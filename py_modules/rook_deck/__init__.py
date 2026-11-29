@@ -8,4 +8,4 @@ for the talk chord, and serves two small HTTP APIs: the surface API that it regi
 Everything here is the Python standard library, so it runs on Decky's embedded Python 3.11 with nothing installed.
 """
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"

@@ -144,11 +144,14 @@ class Wiring(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(offer["port"], self.app.surface_server.port)
         self.assertTrue(32 <= len(offer["token"]) <= 128)
         self.assertEqual(offer["token"], self.app.store.surface_token(), "the token is made once and kept")
-        self.assertEqual(offer["abilities"], ["window", "capture", "type", "note"])
+        self.assertEqual(offer["abilities"], ["window", "capture", "note"], "typing is off by default")
+        self.app.store.set(allow_typing=True)
+        self.assertEqual(self.app.surface_offer()["abilities"], ["window", "capture", "note", "type"])
+        self.app.store.set(allow_typing=False)
         self.assertEqual(self.app.client.surface_offer, self.app.surface_offer)
         self.assertEqual(status["surface"], {"registered": False, "abilities": [], "port": None, "error": None,
                                              "supported": None, "listening": True,
-                                             "offered": ["window", "capture", "type", "note"]})
+                                             "offered": ["window", "capture", "note"]})
         self.assertEqual(self.events[-1][0], "rook_event")
 
     async def test_window_shape(self):

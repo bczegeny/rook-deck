@@ -1,5 +1,5 @@
 """The Rook plugin in rook-plugin/: its manifest as Rook's plugin loader reads it, and the steamdeck skill's send
-helper, which types through `relay.py surface type` (here a fake relay.py that records its calls)."""
+helper, which sends the note through `relay.py surface note` (here a fake relay.py that records its calls)."""
 
 import json
 import os
@@ -93,58 +93,60 @@ class SendHelper(unittest.TestCase):
         done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=30)
         return done.returncode, done.stdout.strip()
 
-    def test_sends_through_relay_surface_type(self):
-        self.assertEqual(self.send("reply", "on my way"), (0, "sent: /r on my way"))
-        self.assertEqual(self.send("whisper", "Thrall-Forever", "sure, 2 min"), (0, "sent: /w Thrall-Forever sure, 2 min"))
-        self.assertEqual(self.send("party", "pulling   in 5"), (0, "sent: /p pulling in 5"))
-        self.assertEqual(self.calls(), [["surface", "type", "/r on my way"], ["surface", "type",
-                                        "/w Thrall-Forever sure, 2 min"], ["surface", "type", "/p pulling in 5"]])
+    def test_sends_notes_through_the_relay(self):
+        """A reply is a rook-chat: note for the surface's /note: the add-on's chat API sends it, no keystrokes."""
+        whisper = 'rook-chat:{"kind":"whisper","to":"Thrall-Forever","text":"sure, 2 min"}'
+        party = 'rook-chat:{"kind":"party","to":null,"text":"pulling in 5"}'
+        self.assertEqual(self.send("whisper", "Thrall-Forever", "sure, 2 min"), (0, f"sent: {whisper}"))
+        self.assertEqual(self.send("party", "pulling in 5"), (0, f"sent: {party}"))
+        self.assertEqual(self.calls(), [["surface", "note", whisper], ["surface", "note", party]])
 
     def test_checks_before_anything_is_sent(self):
-        for args, why in ((("reply", "/dance"), "must not start with /"), (("reply", "café"), "cannot type"),
-                          (("reply", "x" * 253), "over 255"), (("say", "hi"), "reply, whisper, or party"),
-                          (("whisper", "Bob Smith", "hi"), "cannot be typed"), (("reply", "  "), "empty")):
+        for args, why in ((("reply", "on my way"), "whisper or party"), (("party", "hi", "there"), "only the text"),
+                          (("whisper", "Thrall"), "a name and the text"), (("whisper", "Bob Smith", "hi"), "no spaces"),
+                          (("whisper", "Bob_Smith", "hi"), "no spaces"), (("whisper", "T", "hi"), "2 to 48 bytes"),
+                          (("whisper", "A" * 49, "hi"), "2 to 48 bytes"), (("party", ""), "empty"),
+                          (("party", "a|b"), "'|'"), (("party", "x\n"), "one line"),
+                          (("party", "x" * 256), "255"), (("whisper", "A" * 48, "x" * 255), "300")):
             code, out = self.send(*args)
             self.assertEqual(code, 2, args)
             self.assertIn(why, out, args)
-        self.assertEqual(self.send("reply", "x" * 252)[0], 0, "255 characters with /r is the most")
-        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.send("party", "x" * 254)[0], 0, "254 bytes with the party kind fits the 300-character note")
+        self.assertEqual(self.send("party", "naïve")[0], 0, "an accented word is counted in bytes")
+        self.assertEqual(len(self.calls()), 2)
 
     def test_check_sends_nothing(self):
-        self.assertEqual(self.send("--check", "reply", "on my way", relay=False), (0, "would send: /r on my way"))
+        self.assertEqual(self.send("--check", "whisper", "Thrall", "on my way", relay=False),
+                         (0, 'would send: rook-chat:{"kind":"whisper","to":"Thrall","text":"on my way"}'))
         self.assertEqual(self.calls(), [])
 
     def test_needs_rooks_relay(self):
-        code, out = self.send("reply", "hi", relay=False)
+        code, out = self.send("party", "hi", relay=False)
         self.assertEqual(code, 2)
         self.assertIn("relay.py", out)
         self.assertEqual(self.calls(), [])
 
-    def test_refuses_the_same_line_within_a_minute(self):
-        self.assertEqual(self.send("reply", "on my way")[0], 0)
-        code, out = self.send("reply", "on my way")
+    def test_refuses_the_same_note_within_a_minute(self):
+        self.assertEqual(self.send("party", "ok")[0], 0)
+        code, out = self.send("party", "ok")
         self.assertEqual(code, 1)
-        self.assertIn("the same line went", out)
-        self.assertEqual(self.send("reply", "on my way now")[0], 0, "another line goes")
+        self.assertIn("the same note went", out)
+        self.assertEqual(self.send("party", "ok now")[0], 0, "another note goes")
         self.assertEqual(len(self.calls()), 2)
-
-    def test_busy_deck_is_tried_once_more(self):
-        self.answer({"ok": False, "status": 409, "device": "Steam Deck", "error": "busy"},
-                    {"ok": True, "status": 200, "device": "Steam Deck", "error": None})
-        self.assertEqual(self.send("party", "ok"), (0, "sent: /p ok"))
-        self.assertEqual(len(self.calls()), 2)
-        self.answer({"ok": False, "status": 409, "device": "Steam Deck", "error": "busy"})
-        code, out = self.send("party", "still busy")
-        self.assertEqual((code, out), (1, "not sent: the Deck was still typing an earlier line, twice."))
 
     def test_failures_are_said_and_not_retried(self):
+        self.answer({"ok": False, "status": 404, "device": "Steam Deck", "error": "no WoWFriend"})
+        self.assertEqual(self.send("party", "hi"), (1, "not sent: WoWFriend is not installed on the Deck."))
+        self.answer({"ok": False, "status": 503, "device": "Steam Deck", "error": "no note slots"})
+        self.assertEqual(self.send("party", "hi again"), (1, "not sent: the game's note slots are not on the Deck."))
         self.answer({"ok": False, "status": None, "device": None, "error": "No device with a surface is in use."})
-        self.assertEqual(self.send("reply", "hi"), (1, "not sent: No device with a surface is in use."))
+        self.assertEqual(self.send("party", "hi once more"), (1, "not sent: No device with a surface is in use."))
         self.answer({"text": "relay.py: unknown command surface", "exit": 2})
-        self.assertEqual(self.send("reply", "hi again"), (1, "not sent: relay.py: unknown command surface."))
-        self.assertEqual(len(self.calls()), 2)
-        code, out = self.send("reply", "hi")
-        self.assertEqual(code, 1, "a failed line is not remembered as sent, but goes only when run again")
+        self.assertEqual(self.send("party", "hi last"), (1, "not sent: relay.py: unknown command surface."))
+        self.assertEqual(len(self.calls()), 4)
+        code, out = self.send("party", "hi")
+        self.assertEqual(code, 1, "a failed note is not remembered as sent, and goes only when run again")
+        self.assertEqual(len(self.calls()), 5)
 
 
 if __name__ == "__main__":

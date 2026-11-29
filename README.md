@@ -24,7 +24,8 @@ its picture, the way a request at the desk carries the desk's.
    add off until you turn it on), and restart Rook. It adds Rook's `steamdeck` skill.
 
 There is no token to copy. Once paired, the Deck registers its surface with Rook every time it connects (its port,
-a secret token it made, and its abilities: `window`, `capture`, `type`, `note`), and takes it back when you unpair.
+a secret token it made, and its abilities: `window`, `capture`, `note`; `type` too, if the `allow_typing` setting
+is on), and takes it back when you unpair.
 The panel's *Surface* line says whether Rook took it. A Rook older than protocol 4 still works for talking and
 typing; the line then says that this Rook doesn't support surfaces yet.
 
@@ -34,6 +35,17 @@ The Deck works with any game. Its WoW extras need two more things: the **WoWFrie
 the Deck (for notes from Rook into the game, and the data strip Rook reads), and Rook's private **`--wow` mode** on the
 PC. Without them the `note` ability answers 404 (no WoWFriend) or 503 (no note slots) and nothing else changes; the
 panel shows the AddOns folder it found and whether WoWFriend is there.
+
+Chat replies approved by the player go out the same way: the `note` ability takes a `rook-chat:` note and the
+WoWFriend add-on's **chat API** sends it as a whisper or party line in the player's name, with no simulated
+keystrokes, so nothing is ever typed into the game. That makes the `/type` route unnecessary, and it is **off by
+default** (the surface offers no `type` ability, and `POST /type` answers 404); the `allow_typing` setting turns it
+back on if you want it.
+
+The add-on must be current: chat replies need its newer **Channel.lua**, which reads the note's `chat` field and
+sends it through the game's chat API (holding it up to 2 minutes during dungeon encounters, keystone runs and PvP
+matches). Update the add-on from Rook's checkout (its `wow/addon/WoWFriend` folder) into the game's AddOns folder,
+then restart WoW fully, so the game finds the new files.
 
 ## Parts
 
@@ -45,8 +57,8 @@ panel shows the AddOns folder it found and whether WoWFriend is there.
 - **Overlay** (`overlay/`): a transparent, click-through window over the game (gamescope's external overlay) that
   draws Rook's gold dust and the answer. See `overlay/README.md`.
 - **Rook plugin** (`rook-plugin/`): installed on the PC, not the Deck. Its `steamdeck` skill drafts a chat reply,
-  reads it aloud, and only after the player's yes types it through Rook (`relay.py surface type`) into the game on the
-  Deck. It runs no code inside Rook.
+  reads it aloud, and only after the player's yes sends it through Rook (`relay.py surface note`) as a note the
+  WoWFriend add-on's chat API sends into the game on the Deck, with no keystrokes. It runs no code inside Rook.
 
 ## The surface API
 
@@ -56,8 +68,8 @@ Every route but `/health` needs `Authorization: Bearer <the token the Deck regis
 |-------|--------|
 | `GET /window` | `{"app", "title", "width", "height"}`: the focused app's process name (such as `Wow.exe`), its window title, and gamescope's output size |
 | `GET /capture?x=&y=&w=&h=&scale=&kind=jpeg\|ppm` | that region of the screen; 503 with no frame |
-| `POST /type {"text", "approved": true}` | types Enter, the line, Enter (printable ASCII, at most 255); 400, or 409 while still typing |
-| `POST /note {"text"}` | a note into WoWFriend; 404 without the add-on, 503 without its note slots |
+| `POST /type {"text", "approved": true}` | off by default: 404 until the `allow_typing` setting is on; then types Enter, the line, Enter (printable ASCII, at most 255); 400, or 409 while still typing |
+| `POST /note {"text"}` | a note into WoWFriend; 404 without the add-on, 503 without its note slots. Text starting with `rook-chat:` is a chat reply: the add-on's chat API sends it in game (`{"ok": true, "chat": true}`) |
 
 ## The Quick Access panel
 
